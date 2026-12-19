@@ -79,3 +79,30 @@ Ran all test suites.]
 
   - It didn't touch index.ts because I told it not to. It also told me the
     typecheck script change was made by ME, not by it.
+
+
+
+
+  ## Entry 2: MongoDB Atlas migration
+**Task:** Replace the hardcoded TRAINS object with live Mongoose queries
+  (DB path with in-memory fallback so tests run offline).
+
+**Prompt:** "Using AGENTS.md context: modify server/index.ts to use MongoDB instead of the hardcoded TRAINS object. Import mongoose and the Train model from './models/Train'. Call mongoose.connect(process.env.MONGODB_URI!) at startup. Replace TRAINS[train] with await Train.findOne({ trainNo: train }) in all three routes. Make all route handlers async. Keep the Zod schema, toMin, percentile, and verdict logic exactly as they are — do not change any math or validation. Add proper error handling: if mongoose connection fails, log and exit. If Train.findOne returns null, return 404. Do not change the test file or the models folder."
+
+**What Code0 did well:** wired mongoose.connect with best-effort fallback so tests stay fast/offline;
+ kept the Zod guard + toMin + percentile + verdict math untouched; all 10 tests still pass.
+
+**What Code0 got wrong (I caught it):** the verdict route it generated used
+  `Train.findOne({ train })` — the wrong field
+   even though my prompt explicitly said `{ trainNo: train }`. 
+   It also claimed "all green" because its tests run the in-memory fallback, which masks the live-DB path. I did NOT accept that.
+
+**What I did myself:** restarted the server, live-curl'd /api/verdict against
+  Atlas → got 404 "Unknown train" while tests stayed green. Traced it to the field-name mismatch and 
+  fixed it to `findOne({ trainNo: train })`. 
+  Re-curl'd: verdict "Risky", slack 300, sampleData: false (confirming real Atlas reads).
+
+**Security note:** the Atlas password had leaked into a chat earlier — I
+  rotated it in Atlas Database Access before seeding .env.
+
+**Result:** API genuinely reads from MongoDB Atlas; the one bug tests could not see was found and fixed by live    verification.
