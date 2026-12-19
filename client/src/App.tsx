@@ -56,50 +56,53 @@ function TrainSilhouette() {
   return (
     <svg
       viewBox="0 0 240 60"
-      className="pointer-events-none fixed bottom-6 left-1/2 -translate-x-1/2 -z-10 opacity-10 text-slate-500"
-      style={{ width: '320px', height: '80px' }}
+      className="pointer-events-none fixed bottom-4 left-1/2 -translate-x-1/2 -z-10 opacity-5 text-slate-400"
+      style={{ width: '280px', height: '70px' }}
       aria-hidden="true"
     >
       {/* Engine */}
       <rect x="6" y="18" width="36" height="24" rx="2" fill="currentColor" />
       <rect x="2" y="28" width="8" height="14" rx="1" fill="currentColor" />
       {/* Cab windows */}
-      <rect x="10" y="20" width="8" height="8" rx="1" fill="#0a0e1a" />
-      <rect x="22" y="20" width="8" height="8" rx="1" fill="#0a0e1a" />
+      <rect x="10" y="20" width="8" height="8" rx="1" fill="#f8fafc" />
+      <rect x="22" y="20" width="8" height="8" rx="1" fill="#f8fafc" />
       {/* Wheels */}
       <circle cx="14" cy="46" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
       <circle cx="34" cy="46" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
       {/* Carriage 1 */}
       <rect x="44" y="18" width="48" height="24" rx="2" fill="currentColor" />
-      <rect x="52" y="20" width="12" height="8" rx="1" fill="#0a0e1a" />
-      <rect x="70" y="20" width="12" height="8" rx="1" fill="#0a0e1a" />
+      <rect x="52" y="20" width="12" height="8" rx="1" fill="#f8fafc" />
+      <rect x="70" y="20" width="12" height="8" rx="1" fill="#f8fafc" />
       <circle cx="56" cy="46" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
       <circle cx="84" cy="46" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
       {/* Carriage 2 */}
       <rect x="96" y="18" width="48" height="24" rx="2" fill="currentColor" />
-      <rect x="104" y="20" width="12" height="8" rx="1" fill="#0a0e1a" />
-      <rect x="122" y="20" width="12" height="8" rx="1" fill="#0a0e1a" />
+      <rect x="104" y="20" width="12" height="8" rx="1" fill="#f8fafc" />
+      <rect x="122" y="20" width="12" height="8" rx="1" fill="#f8fafc" />
       <circle cx="108" cy="46" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
       <circle cx="136" cy="46" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
       {/* Carriage 3 */}
       <rect x="148" y="18" width="48" height="24" rx="2" fill="currentColor" />
-      <rect x="156" y="20" width="12" height="8" rx="1" fill="#0a0e1a" />
-      <rect x="174" y="20" width="12" height="8" rx="1" fill="#0a0e1a" />
+      <rect x="156" y="20" width="12" height="8" rx="1" fill="#f8fafc" />
+      <rect x="174" y="20" width="12" height="8" rx="1" fill="#f8fafc" />
       <circle cx="160" cy="46" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
       <circle cx="188" cy="46" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
       {/* Carriage 4 (short) */}
       <rect x="200" y="18" width="36" height="24" rx="2" fill="currentColor" />
-      <rect x="206" y="20" width="12" height="8" rx="1" fill="#0a0e1a" />
+      <rect x="206" y="20" width="12" height="8" rx="1" fill="#f8fafc" />
       <circle cx="212" cy="46" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
       <circle cx="230" cy="46" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
     </svg>
   );
 }
 
+const today = new Date().toISOString().split('T')[0];
+
 export default function App() {
   // form fields
   const [train, setTrain] = useState('22451');
   const [busTime, setBusTime] = useState('20:00');
+  const [travelDate, setTravelDate] = useState(today);
 
   // result
   const [result, setResult] = useState<VerdictResponse | null>(null);
@@ -141,39 +144,37 @@ export default function App() {
 
   return (
     <div className="relative mx-auto max-w-[600px] px-4 py-16">
-      {/* full-viewport background: dark base + WebGL fog (toned down) + film grain + static train silhouette + radial vignette */}
-      <div className="pointer-events-none fixed inset-0 -z-10 bg-[#0a0e1a]">
-        <DarkVeil color="#334155" opacity={0.18} />
-      </div>
-      {/* Film grain — 1% opacity data-URI noise */}
+      {/* full-viewport background: light base + subtle fog gradient + film grain + static train silhouette */}
+      <div className="pointer-events-none fixed inset-0 -z-10 bg-gradient-to-b from-[#f8fafc] via-[#f1f5f9] to-[#e2e8f0]" />
+      {/* Fog layer — subtle slate radial gradient */}
+      <div
+        className="pointer-events-none fixed inset-0 -z-10"
+        style={{ background: 'radial-gradient(ellipse 60% 50% at 50% 40%, rgba(148, 163, 184, 0.15) 0%, transparent 70%)' }}
+      />
+      {/* Film grain — 0.5% opacity data-URI noise */}
       <div
         className="pointer-events-none fixed inset-0 -z-10"
         style={{
-          backgroundImage: `url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.01'/%3E%3C/svg%3E")`,
+          backgroundImage: `url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.005'/%3E%3C/svg%3E")`,
           backgroundRepeat: 'repeat',
         }}
       />
-      {/* Static train silhouette — bottom-left, ~10% opacity slate-tinted */}
+      {/* Static train silhouette — bottom-center, ~5% opacity slate-tinted */}
       <TrainSilhouette />
-      {/* Radial vignette so the card stays readable */}
-      <div
-        className="pointer-events-none fixed inset-0 -z-10"
-        style={{ background: 'radial-gradient(ellipse 70% 60% at 50% 35%, transparent 0%, rgba(2, 6, 23, 0.55) 100%)' }}
-      />
 
-      <h1 className="text-slate-200">Fog Mode</h1>
-      <p className="mb-8 text-slate-400">Will you make your bus? Enter your train and connection time.</p>
+      <h1 className="text-slate-900">Fog Mode</h1>
+      <p className="mb-8 text-slate-500">Will you make your bus? Enter your train and connection time.</p>
 
       <form onSubmit={submit} className="flex flex-col gap-3 text-left">
-        <label className="flex flex-col gap-1 text-sm text-slate-300">
+        <label className="flex flex-col gap-1 text-sm text-slate-600">
           <span className="flex items-center gap-1.5">
-            <TrainFront size={16} className="text-slate-400" />
+            <TrainFront size={16} className="text-slate-500" />
             Train
           </span>
           <select
             value={train}
             onChange={(e) => setTrain(e.target.value)}
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-500/40"
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400/40"
           >
             {trains.length === 0 && <option value="22451">22451 — Paschim Express · Mumbai → Chandigarh</option>}
             {trains.map((t) => (
@@ -184,9 +185,22 @@ export default function App() {
           </select>
         </label>
 
-        <label className="flex flex-col gap-1 text-sm text-slate-300">
+        <label className="flex flex-col gap-1 text-sm text-slate-600">
           <span className="flex items-center gap-1.5">
-            <Bus size={16} className="text-slate-400" />
+            <Calendar size={16} className="text-slate-500" />
+            Travel date
+          </span>
+          <input
+            type="date"
+            value={travelDate}
+            onChange={(e) => setTravelDate(e.target.value)}
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400/40"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1 text-sm text-slate-600">
+          <span className="flex items-center gap-1.5">
+            <Bus size={16} className="text-slate-500" />
             Which bus are you catching?
           </span>
           <input
@@ -194,14 +208,14 @@ export default function App() {
             value={busTime}
             onChange={(e) => setBusTime(e.target.value)}
             required
-            className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-500/40"
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400/40"
           />
         </label>
 
         <button
           type="submit"
           disabled={loading}
-          className="self-start rounded-md bg-slate-200 px-4 py-2 text-sm font-medium text-slate-950 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+          className="self-start rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading ? 'Checking…' : 'Get verdict'}
         </button>
@@ -213,10 +227,11 @@ export default function App() {
           initial={reducedMotion ? false : { opacity: 0, y: 8, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ type: 'spring', stiffness: 260, damping: 24 }}
-          className="mt-6 rounded-xl bg-slate-900/70 p-5 text-left backdrop-blur-sm"
+          className="mt-6 rounded-xl p-5 text-left"
           style={{
-            borderColor: `${verdictColor(result.verdict)}80`,
-            boxShadow: `0 0 24px ${verdictColor(result.verdict)}33`,
+            backgroundColor: `${verdictColor(result.verdict)}0d`,
+            border: `1px solid ${verdictColor(result.verdict)}33`,
+            boxShadow: `0 0 32px ${verdictColor(result.verdict)}1a, 0 4px 24px rgba(0,0,0,0.06)`,
           }}
         >
           <div className="flex items-center gap-2">
@@ -228,32 +243,31 @@ export default function App() {
             />
             <VerdictIcon verdict={result.verdict} />
           </div>
-          <p className="mt-3 flex items-start gap-1.5 text-slate-300">
-            <CloudFog size={16} className="mt-0.5 shrink-0 text-slate-400" />
+          <p className="mt-3 flex items-start gap-1.5 text-slate-600">
+            <CloudFog size={16} className="mt-0.5 shrink-0" style={{ color: verdictColor(result.verdict) }} />
             <span>{verdictCopy(result.verdict, busTime, result.delayRange[1])}</span>
           </p>
 
-          {/* Details block */}
-          <div className="mt-4 space-y-2 text-sm text-slate-300">
-            <p>You'll arrive at Chandigarh {result.arrivalWithDelay}</p>
-            <p>
-              Your bus leaves {busTime} · you'll have{' '}
-              {result.timeAvailable >= 0
-                ? `${result.timeAvailable} min`
-                : `late by ${Math.abs(result.timeAvailable)} min`}
-            </p>
-            <p>Transfer: ~{result.transferMin} min (taxi)</p>
-          </div>
+          {/* Details — arrival, transfer, slack */}
+          <p className="mt-4 text-sm text-slate-500">You'll arrive at Chandigarh {result.arrivalWithDelay}</p>
+          <p className="mt-2 text-sm text-slate-500">Transfer to ISBT: {result.transferMin} min</p>
+          <p className="mt-2 text-sm text-slate-500">
+            Your bus leaves {busTime} · you'll have{' '}
+            {result.timeAvailable >= 0
+              ? `${result.timeAvailable} min`
+              : `late by ${Math.abs(result.timeAvailable)} min`}
+          </p>
 
-          {/* Alternatives when Risky or Miss */}
-          {(result.verdict === 'Risky' || result.verdict === "You'll miss it") && (
-            <div className="mt-4 pt-4 border-t border-slate-700/40 space-y-2 text-sm text-slate-300">
-              <p>Next option: {result.nextBus}</p>
-              <p>{result.taxiOption}</p>
-            </div>
+          {/* Backup options for Risky / miss verdicts */}
+          {result.verdict !== 'Safe' && (
+            <>
+              <p className="mt-4 text-xs font-medium text-slate-400 uppercase tracking-wider">Backup options</p>
+              <p className="mt-1 text-sm text-slate-500">Next bus: {result.nextBus}</p>
+              <p className="mt-1 text-sm text-slate-500">Taxi: {result.taxiOption}</p>
+            </>
           )}
 
-          {result.sampleData && <p className="mt-2 text-xs text-slate-500">Sample data</p>}
+          {result.sampleData && <p className="mt-2 text-xs text-slate-400">Sample data</p>}
         </motion.div>
       )}
 
