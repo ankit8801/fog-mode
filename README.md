@@ -118,7 +118,15 @@ bun run build
 
 ## Screenshots or Demo
 
-No screenshot or public demo URL is currently included in this repository. Before submission, add a genuine screenshot of the running application or provide a real, accessible demo URL. Do not claim a deployment or include a fabricated screenshot.
+### 1. Initial Connection Preview
+![Fog Mode Connection Preview](./docs/screenshots/1.png)
+
+### 2. Missed Connection Verdict (3:00 PM Bus)
+![Fog Mode Missed Connection Verdict](./docs/screenshots/2.png)
+
+### 3. Safe Fallback Connection Verdict (9:30 PM HRTC Bus)
+![Fog Mode Safe Connection Verdict](./docs/screenshots/3.png)
+
 
 ## Code0 Development Activities
 
