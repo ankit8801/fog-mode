@@ -1,6 +1,6 @@
 import { type LucideIcon } from 'lucide-react';
 import { Bus, MapPin, TrainFront } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 
 /**
  * Shape mirrors the server's VerdictResponse so the card stays in sync with
@@ -22,6 +22,8 @@ export interface VerdictResult {
 interface VerdictCardProps {
   result: VerdictResult;
   busTime: string;
+  travelDate?: string;
+  arrivalDate?: string;
   scheduledArrival?: string;
 }
 
@@ -32,31 +34,10 @@ interface Theme {
 }
 
 const THEMES: Record<string, Theme> = {
-  Safe: { bg: '#ECFDF5', border: '#10B981', text: '#065F46' },
-  Risky: { bg: '#FFFBEB', border: '#F59E0B', text: '#92400E' },
-  "You'll miss it": { bg: '#FEF2F2', border: '#E63946', text: '#991B1B' },
+  Safe: { bg: '#052e2b', border: '#34d399', text: '#a7f3d0' },
+  Risky: { bg: '#422006', border: '#f59e0b', text: '#fcd34d' },
+  "You'll miss it": { bg: '#450a0a', border: '#f87171', text: '#fecaca' },
 };
-
-function stepMarker(active: boolean, theme: Theme) {
-  return (
-    <div
-      className="relative z-10 w-5 h-5 rounded-full border-2 bg-white"
-      style={{
-        borderColor: active ? theme.border : '#cbd5e1',
-        backgroundColor: active ? theme.border : '#fff',
-      }}
-    >
-      <div
-        className="absolute inset-0 rounded-full"
-        style={{
-          backgroundColor: active ? '#fff' : '#94a3b8',
-          transform: active ? 'scale(0.55)' : 'scale(0.35)',
-          transition: 'transform 0.2s ease',
-        }}
-      />
-    </div>
-  );
-}
 
 function AltCard({ icon, label, value, theme }: { icon: LucideIcon; label: string; value: string; theme: Theme }) {
   const Icon = icon;
@@ -64,35 +45,128 @@ function AltCard({ icon, label, value, theme }: { icon: LucideIcon; label: strin
     <div
       className="rounded-lg border p-3"
       style={{
-        borderColor: '#e2e8f0',
+        borderColor: 'rgba(255,255,255,0.1)',
         borderLeftWidth: '4px',
         borderLeftColor: theme.border,
-        backgroundColor: theme.bg + '22', // very light tint
+        backgroundColor: 'rgba(2,6,23,0.45)',
       }}
     >
       <div className="flex items-center gap-2 mb-1">
         <Icon size={13} style={{ color: theme.text }} />
-        <span className="text-[11px] font-semibold text-slate-700 tracking-tight">{label}</span>
+        <span className="text-[11px] font-semibold tracking-tight text-slate-400">{label}</span>
       </div>
-      <p className="text-sm text-slate-600 leading-none">{value}</p>
+      <p className="break-words font-mono text-sm tabular-nums leading-relaxed text-slate-100">{value}</p>
     </div>
   );
 }
 
-export default function VerdictCard({ result, busTime, scheduledArrival }: VerdictCardProps) {
+const formatTripDate = (date: string): string => {
+  const [year, month, day] = date.split('-').map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+};
+
+const parseClockMinutes = (value: string): number | null => {
+  const match = value.match(/(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+
+  return hours * 60 + minutes;
+};
+
+const formatClockTime = (minutes: number): string => {
+  const time = ((minutes % 1440) + 1440) % 1440;
+  const hours = Math.floor(time / 60);
+  const displayHour = hours % 12 || 12;
+  const period = hours < 12 ? 'AM' : 'PM';
+  return `${displayHour}:${String(time % 60).padStart(2, '0')} ${period}`;
+};
+
+const formatArrivalRange = (
+  scheduledArrival: string | undefined,
+  arrivalDate: string | undefined,
+  arrivalWithDelay: string,
+  delayRange: [number, number],
+): string => {
+  const scheduledMinutes = scheduledArrival ? parseClockMinutes(scheduledArrival) : null;
+  if (scheduledMinutes === null) {
+    const p90ArrivalMinutes = parseClockMinutes(arrivalWithDelay);
+    if (p90ArrivalMinutes === null) return arrivalWithDelay;
+    const p50ArrivalMinutes = p90ArrivalMinutes - delayRange[1] + delayRange[0];
+    return `${formatClockTime(p50ArrivalMinutes)} – ${formatClockTime(p90ArrivalMinutes)}`;
+  }
+
+  const formatEstimatedArrival = (minutes: number): string => {
+    const dayOffset = Math.floor(minutes / 1440);
+    const time = formatClockTime(minutes);
+    if (!arrivalDate) return time;
+
+    const [year, month, day] = arrivalDate.split('-').map(Number);
+    const date = new Date(year, month - 1, day + dayOffset);
+    const shortDate = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return `${shortDate}, ${time}`;
+  };
+
+  return `${formatEstimatedArrival(scheduledMinutes + delayRange[0])} – ${formatEstimatedArrival(
+    scheduledMinutes + delayRange[1],
+  )}`;
+};
+
+const formatDuration = (minutes: number): string => {
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  if (hours === 0) return `${remainingMinutes} min`;
+  if (remainingMinutes === 0) return `${hours} hr`;
+  return `${hours} hr ${remainingMinutes} min`;
+};
+
+export default function VerdictCard({
+  result,
+  busTime,
+  travelDate,
+  arrivalDate,
+  scheduledArrival,
+}: VerdictCardProps) {
   const { verdict, delayRange, transferMin, arrivalWithDelay, timeAvailable, nextBus, taxiOption, sampleData } = result;
   const theme = THEMES[verdict] ?? THEMES.Safe;
-
-  const buffer = timeAvailable >= 0 ? `+${timeAvailable} min buffer` : `${Math.abs(timeAvailable)} min too late`;
+  const connectionBuffer = timeAvailable - transferMin;
+  const verdictDescription = {
+    Safe: 'There is enough time, even at the high end of the historical delay range.',
+    Risky: 'A typical delay may still leave time, but the high-end estimate puts this connection at risk.',
+    "You'll miss it": 'There may not be enough time for a typical historical delay.',
+  }[verdict];
+  const connectionTiming =
+    connectionBuffer >= 0
+      ? `At the high end of past delays, you could reach the bus stand about ${formatDuration(connectionBuffer)} before departure.`
+      : `At the high end of past delays, you could reach the bus stand about ${formatDuration(-connectionBuffer)} after departure.`;
 
   const steps = [
-    { label: 'Scheduled Arrival', value: scheduledArrival || '—' },
     {
-      label: 'Estimated Arrival',
-      value: `${arrivalWithDelay} · +${delayRange[0]}–${delayRange[1]} min`,
+      label: 'Scheduled train arrival',
+      description: arrivalDate
+        ? `At Chandigarh Junction on ${formatTripDate(arrivalDate)}`
+        : 'At Chandigarh Junction',
+      value: scheduledArrival ? formatClockTime(parseClockMinutes(scheduledArrival) ?? 0) : 'Not available',
     },
-    { label: 'Transfer', value: `${transferMin} min` },
-    { label: 'Bus Departs', value: busTime },
+    {
+      label: 'Estimated train arrival',
+      description: 'Historical range, not a trip-date forecast',
+      value: formatArrivalRange(scheduledArrival, arrivalDate, arrivalWithDelay, delayRange),
+      highlight: true,
+    },
+    {
+      label: 'Chandigarh station → ISBT Sector 43',
+      description: 'Estimated taxi ride, including a 10-minute buffer',
+      value: `${transferMin} min`,
+    },
+    { label: 'Bus departs', description: 'Your planned connection', value: formatClockTime(parseClockMinutes(busTime) ?? 0) },
   ];
 
   return (
@@ -100,13 +174,13 @@ export default function VerdictCard({ result, busTime, scheduledArrival }: Verdi
       initial={{ opacity: 0, y: 10, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ type: 'spring', stiffness: 280, damping: 26 }}
-      className="w-full rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+      className="w-full min-w-0 rounded-3xl border border-white/10 bg-slate-900/90 p-5 shadow-2xl shadow-black/30 sm:p-7"
       style={{ borderLeft: `5px solid ${theme.border}` }}
     >
       {/* Verdict status header */}
-      <div className="flex flex-col items-start gap-2 mb-6">
+      <div className="mb-6 flex flex-col items-start gap-3">
         <div
-          className="inline-flex items-center gap-2 rounded-lg px-3 py-1.5"
+          className="inline-flex items-center gap-2 rounded-full px-3 py-1.5"
           style={{ backgroundColor: theme.bg, border: `1px solid ${theme.border}` }}
         >
           <TrainFront size={13} style={{ color: theme.text }} />
@@ -114,30 +188,44 @@ export default function VerdictCard({ result, busTime, scheduledArrival }: Verdi
             {verdict}
           </span>
         </div>
-        <p className="font-heading text-base" style={{ color: '#0f172a' }}>
-          {buffer}
+        <p className="text-sm leading-relaxed text-slate-200">
+          {verdictDescription}
         </p>
+        <p className="text-sm leading-relaxed text-slate-400">{connectionTiming}</p>
         {sampleData && (
-          <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-slate-500 bg-slate-100 border border-slate-200">
-            Sample data (p50–p90)
+          <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-slate-950/60 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+            Sample delay history
           </span>
         )}
+        {travelDate && (
+          <p className="text-xs text-slate-400">
+            Train departs on <time dateTime={travelDate}>{formatTripDate(travelDate)}</time>
+          </p>
+        )}
+        <p className="text-xs leading-relaxed text-slate-500">
+          The timetable is for January 25–26, 2027. Delay estimates use historical samples, not live status or a prediction for these dates.
+        </p>
       </div>
 
-      {/* Visual timeline bar */}
-      <section className="mb-6">
-        <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-3">Journey</p>
-        <div className="relative flex items-center px-2">
-          <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-[1px] bg-slate-200" />
-          {steps.map((step, i) => (
-            <div key={i} className="flex-1 flex flex-col items-center px-1">
-              {stepMarker(i === 1, theme)}
-              <div className="mt-2 w-[86px] text-[11px] font-medium leading-tight text-center" style={{ color: i === 1 ? theme.text : '#475569' }}>
-                {step.label}
+      <section className="mb-6" aria-labelledby="journey-heading">
+        <h2 id="journey-heading" className="mb-3 text-sm font-semibold text-slate-100">
+          Connection details
+        </h2>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {steps.map((step) => (
+            <div
+              key={step.label}
+              className={`min-w-0 rounded-2xl border p-4 ${
+                step.highlight ? 'border-orange-300/20 bg-orange-400/5' : 'border-white/10 bg-slate-950/45'
+              }`}
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{step.label}</p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500">{step.description}</p>
               </div>
-              <div className="text-[11px] leading-none text-center" style={{ color: i === 1 ? theme.text : '#64748b' }}>
+              <p className="mt-4 min-w-0 break-words font-mono text-lg font-semibold tabular-nums text-slate-100">
                 {step.value}
-              </div>
+              </p>
             </div>
           ))}
         </div>
@@ -145,9 +233,9 @@ export default function VerdictCard({ result, busTime, scheduledArrival }: Verdi
 
       {/* Fallback options — highlighted for Risky / miss */}
       {verdict !== 'Safe' && (
-        <section className="rounded-xl border p-4">
-          <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-3">Fallback options</p>
-          <div className="grid grid-cols-2 gap-3">
+        <section className="rounded-2xl border border-white/10 bg-slate-950/30 p-4 sm:p-5">
+          <p className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Fallback options</p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <AltCard icon={Bus} label="Next bus" value={nextBus} theme={theme} />
             <AltCard icon={MapPin} label="Taxi" value={taxiOption} theme={theme} />
           </div>

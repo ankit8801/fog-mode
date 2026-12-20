@@ -1,4 +1,4 @@
-import { useReducedMotion } from 'framer-motion';
+import { useReducedMotion } from 'motion/react';
 
 /**
  * WinterTrainBanner
@@ -13,11 +13,11 @@ export default function WinterTrainBanner() {
   const reducedMotion = useReducedMotion();
 
   return (
-    <section className="relative w-full h-[200px] md:h-[240px] rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
+    <section className="relative min-h-[230px] w-full overflow-hidden rounded-3xl border border-white/10 bg-slate-950 shadow-xl sm:min-h-[250px]">
       {/* Background winter scene — fills the banner, text sits on top */}
       <div className="absolute inset-0">
         <svg
-          className="w-full h-full block"
+          className="absolute inset-x-0 bottom-0 block h-2/3 w-full"
           viewBox="0 0 320 110"
           shapeRendering="crispEdges"
           aria-label="Winter train scene"
@@ -25,8 +25,8 @@ export default function WinterTrainBanner() {
         >
           <defs>
             <linearGradient id="bannerSky" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#F1F5F9" />
-              <stop offset="100%" stopColor="#E2E8F0" />
+              <stop offset="0%" stopColor="#0B1120" />
+              <stop offset="100%" stopColor="#172554" />
             </linearGradient>
           </defs>
           <style>{`
@@ -159,9 +159,11 @@ export default function WinterTrainBanner() {
       </div>
 
       {/* Foreground text — strong contrast, above the train/rails */}
-      <div className="relative z-10 text-center px-4 pt-5 pb-2">
-        <h1 className="text-slate-900">Fog Mode</h1>
-        <p className="mt-2 text-slate-600 text-sm">Will you make your bus? Enter your train and connection time.</p>
+      <div className="relative z-10 bg-gradient-to-b from-slate-950/95 via-slate-950/85 to-transparent px-5 pb-10 pt-5">
+        <h1 className="m-0 text-3xl font-semibold tracking-tight text-slate-50 sm:text-4xl">Fog Mode</h1>
+        <p className="mt-2 max-w-sm text-sm leading-relaxed text-slate-300">
+          Know your connection risk before you leave.
+        </p>
       </div>
     </section>
   );
