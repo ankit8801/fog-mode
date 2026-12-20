@@ -4,9 +4,9 @@ Fog Mode is a MERN-stack demo for assessing whether a winter train delay could p
 
 ## Project Background
 
-Fog Mode started as an idea I explored for a WeMakeDevs hackathon, based on a real train-to-bus connection problem. I’m also using it for the Frigga Cloud Labs Software Developer Intern assessment.
+Fog Mode started as an idea I explored for a WeMakeDevs hackathon, based on a real train-to-bus connection problem. I'm also using it for the Frigga Cloud Labs Software Developer Intern assessment.
 
-That assessment asks for a working MERN application, so I focused on the React interface, Express API, MongoDB integration, validation, and testing. AWS was a future deployment direction, not a requirement for this submission. AWS Amplify, Lambda/API Gateway, EventBridge, and SNS are not implemented or deployed.
+That assessment asks for a working MERN application, so I focused on the React interface, Express API, MongoDB integration, validation, and testing. For Winter Hacks, I deployed the Express API to AWS Lambda behind an API Gateway HTTP API in ap-south-1, with MongoDB Atlas as the data store. The frontend is hosted on Vercel and calls the deployed API directly.
 
 > **Estimate, not a live forecast:** verdicts use historical delay samples and a heuristic. They are not live or specific to this travel date.
 
@@ -18,7 +18,7 @@ The reference trip departs Bandra Terminus on **January 25, 2027 at 12:00 PM**. 
 2. Enter the planned Manali bus departure time.
 3. Review the verdict and historical delay range. If the 3:00 PM connection is risky, consider the configured **HRTC 9:30 PM** service as a fallback.
 
-With the current seeded sample data, the 3:00 PM connection returns **“You'll miss it.”** The HRTC time is configured sample data, not a live timetable. The trip dates are fixed itinerary context: the client sends only `train` and `busTime` to the API, and those dates do not change the prediction.
+With the current data, the 3:00 PM connection returns **"You'll miss it."** The HRTC time is configured sample data, not a live timetable. The trip dates are fixed itinerary context: the client sends only `train` and `busTime` to the API, and those dates do not change the prediction.
 
 ## Features
 
@@ -33,18 +33,23 @@ With the current seeded sample data, the 3:00 PM connection returns **“You'll 
 
 **Implemented:** React, Vite, TypeScript, Axios, Express, Node.js, Zod, Mongoose, MongoDB, Jest, ts-jest, Supertest, Bun, and oxlint.
 
-**Planned, not implemented/deployed in this repository:** AWS Amplify hosting, AWS Lambda with API Gateway, EventBridge scheduled checks, and SNS notifications. The current demo runs locally; these AWS services should not be presented as working features.
+**Deployed on AWS:** AWS Lambda (Node.js 20), API Gateway HTTP API, SSM SecureString (MongoDB URI), and MongoDB Atlas, packaged and deployed with AWS SAM + esbuild. The frontend is hosted on Vercel and calls the deployed API directly.
+
+**Planned, not implemented:** EventBridge scheduled checks and SNS notifications for proactive connection-risk alerts.
 
 ## Architecture
 
 ```text
-Browser (React + Vite)
+Browser (React + Vite, on Vercel)
     │ Axios: { train, busTime }
     ▼
-Express API (Node.js + TypeScript)
-    │ Mongoose when MONGODB_URI is configured
+API Gateway HTTP API (ap-south-1)
+    │ proxy /api/{proxy+}
     ▼
-MongoDB
+Express API on AWS Lambda (Node.js 20, SAM + esbuild)
+    │ Mongoose (MONGODB_URI from SSM SecureString)
+    ▼
+MongoDB Atlas
 
 Tests / explicitly opted-in local mode without MONGODB_URI
     └── seeded in-memory train data
@@ -59,6 +64,15 @@ The API exposes:
 | `GET` | `/api/trains/:trainNo` | Return train details and delay statistics |
 
 The date is client-side trip context and is not part of the API request contract.
+
+## Deployment
+
+The Express API is deployed on AWS Lambda behind an API Gateway HTTP API in ap-south-1, packaged with SAM + esbuild. The MongoDB Atlas URI is stored in an SSM SecureString (`/fog-mode/mongodb-uri`) and is resolved at deploy time via a CloudFormation dynamic reference — it never lives in source control, the frontend, or the deploy config. The Lambda's IAM role is scoped to a single `ssm:GetParameter` call on that parameter.
+
+- **Live API:** `https://94wunf9ijb.execute-api.ap-south-1.amazonaws.com`
+- **Frontend:** `https://client-theta-woad.vercel.app`
+
+Known cosmetic note: the SAM template currently wires the proxy route to SAM's default API Gateway (the URL above). The named `FogModeHttpApi` resource is created but empty; consolidating onto a single API is a post-submission cleanup. The endpoint is fully functional.
 
 ## Setup and Run Locally
 
@@ -89,7 +103,18 @@ bun install
 bun run dev
 ```
 
-The Vite client uses `http://localhost:5000` as its default API URL. Set `VITE_API_URL` if the API is hosted at a different address.
+The Vite client uses `http://localhost:5000` as its default API URL. Set `VITE_API_URL` if the API is hosted at a different address (e.g., the deployed Lambda URL above).
+
+## Deploying to AWS
+
+From `server/`, with the AWS CLI configured for ap-south-1 and the SSM SecureString `/fog-mode/mongodb-uri` created:
+
+```powershell
+& "C:\Program Files\Amazon\AWSSAMCLI\bin\sam.cmd" build
+& "C:\Program Files\Amazon\AWSSAMCLI\bin\sam.cmd" deploy --resolve-s3
+```
+
+The Atlas cluster's IP allowlist must include the ap-south-1 NAT egress CIDRs (or, temporarily, `0.0.0.0/0`) so Lambda can reach it. No VPC/NAT Gateway is created by this template.
 
 ## Tests and Checks
 
@@ -114,7 +139,14 @@ bun run build
 - Verdicts use p50–p90 percentiles and a transfer-time heuristic, not a trained model.
 - The fixed trip dates are not sent to the API and do not make the prediction date-specific.
 - The demo is limited to train 22451 and this reference trip. The HRTC 9:30 PM fallback and taxi details are static configured values, not verified live availability.
-- AWS hosting, API deployment, scheduled checks, and notifications are planned only.
+- EventBridge scheduled checks and SNS notifications are planned, not implemented.
+- The deployed API currently routes through SAM's default API Gateway; consolidating onto the named API is a post-submission cleanup.
+
+## Roadmap
+
+- Wire in a live train-status feed and replace the historical delay samples.
+- Add EventBridge scheduled checks that trigger a Lambda to poll, and an SNS notification when connection risk crosses a threshold.
+- Consolidate the API Gateway onto a single named API and tighten the Atlas allowlist to the Lambda's actual egress CIDRs.
 
 ## Screenshots or Demo
 
@@ -127,7 +159,6 @@ bun run build
 ### 3. Safe Fallback Connection Verdict (9:30 PM HRTC Bus)
 ![Fog Mode Safe Connection Verdict](./docs/screenshots/3.png)
 
-
 ## Code0 Development Activities
 
 The following activities are summarized from [`CODE0_LOG.md`](./CODE0_LOG.md). Independent checks and outcomes are included so the AI-assisted work is distinguishable from verification.
@@ -137,3 +168,4 @@ The following activities are summarized from [`CODE0_LOG.md`](./CODE0_LOG.md). I
 3. **Client and transfer estimate:** Code0 assisted with the React result UI and the Haversine-based transfer calculation. I independently checked the station-to-bus-stand distance and calculated the 33-minute taxi estimate using the configured speed and buffer, then verified verdict states and fallback display in the browser as recorded in the log.
 4. **Database reliability and risk calculation:** Code0 helped restrict the demo to train 22451, make unavailable database access return an explicit error instead of silently using sample data, and extract the verdict math into a pure typed function. I independently ran the server tests (3 suites, 20 tests), lint, and typecheck. The tests mock Mongoose and cover connection retry/readiness and local/Lambda fallback behavior; they do not connect to Atlas.
 5. **Client polish and responsiveness:** Code0 helped make the result animation replay on repeated submissions, standardize Motion imports and remove unused dependencies, and improve the responsive layout. I independently verified the repeated animation in the browser, checked 320, 375, 768, and 1440 pixel widths for horizontal overflow and readable results, and ran client lint and build. Both passed with existing warnings noted in the log.
+6. **SAM / Lambda deployment (Winter Hacks):** Code0 prepared the SAM template, Lambda entry point, esbuild bundling, SSM SecureString reference, and ap-south-1 configuration. I independently verified the deployment: the Lambda is live at the API Gateway URL above, returning 200 with real Atlas data; the Vercel frontend calls the deployed API directly (CORS preflight + 200 confirmed in DevTools). The Node 24 → Node 20 runtime switch and the SSM dynamic-reference fix were applied to resolve the callback-handler 500 and the unresolved `ssm-secure:` reference.
