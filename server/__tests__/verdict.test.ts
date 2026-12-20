@@ -1,5 +1,12 @@
 import request from 'supertest';
-import app from '../index';
+
+jest.mock('dotenv', () => ({
+  __esModule: true,
+  default: { config: jest.fn() },
+}));
+
+delete process.env.MONGODB_URI;
+const app = require('../index').default;
 
 // 404 handler for unmatched routes: without it, supertest requests to unknown
 // URLs hang on an open socket instead of resolving.
@@ -14,61 +21,65 @@ app.use((_err: any, _req: any, res: any, _next: any) => {
 });
 
 // Seed: 22451 scheduledArrival '14:15' = 855 min; delayHistory has 12 values
-// with p50 = 240, p90 = 390. Default transferMin = 45.
+// with p50 = 240, p90 = 390. The geographic taxi transfer is 33 minutes.
 
 describe('POST /api/verdict', () => {
-  it('bus 15:00 -> "You\'ll miss it" with 0 slack', async () => {
-    // slack = toMin('15:00') - toMin('14:15') - 45 = 900 - 855 - 45 = 0
-    // p50(240) > slack(0), p90(390) > slack(0) => "You'll miss it"
+  it('bus 15:00 -> "You\'ll miss it" with 12 minutes of slack', async () => {
+    // slack = toMin('15:00') - toMin('14:15') - 33 = 900 - 855 - 33 = 12
+    // p50(240) > slack(12), p90(390) > slack(12) => "You'll miss it"
     const res = await request(app)
       .post('/api/verdict')
       .send({ train: '22451', busTime: '15:00' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       verdict: "You'll miss it",
-      slackMinutes: 0,
+      transferMin: 33,
+      slackMinutes: 12,
       delayRange: [240, 390],
       sampleData: true,
     });
   });
 
   it('bus 20:00 -> "Risky"', async () => {
-    // slack = 1200 - 855 - 45 = 300; p50(240) <= 300 < p90(390) => "Risky"
+    // slack = 1200 - 855 - 33 = 312; p50(240) <= 312 < p90(390) => "Risky"
     const res = await request(app)
       .post('/api/verdict')
       .send({ train: '22451', busTime: '20:00' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       verdict: 'Risky',
-      slackMinutes: 300,
+      transferMin: 33,
+      slackMinutes: 312,
       delayRange: [240, 390],
       sampleData: true,
     });
   });
 
   it('bus 22:00 -> "Safe"', async () => {
-    // slack = 1320 - 855 - 45 = 420; slack(420) >= p90(390) => "Safe"
+    // slack = 1320 - 855 - 33 = 432; slack(432) >= p90(390) => "Safe"
     const res = await request(app)
       .post('/api/verdict')
       .send({ train: '22451', busTime: '22:00' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       verdict: 'Safe',
-      slackMinutes: 420,
+      transferMin: 33,
+      slackMinutes: 432,
       delayRange: [240, 390],
       sampleData: true,
     });
   });
 
   it('bus 18:15 -> "You\'ll miss it" (boundary, just under p50)', async () => {
-    // slack = 1095 - 855 - 45 = 195; slack(195) < p50(240) => "You'll miss it"
+    // slack = 1095 - 855 - 33 = 207; slack(207) < p50(240) => "You'll miss it"
     const res = await request(app)
       .post('/api/verdict')
       .send({ train: '22451', busTime: '18:15' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       verdict: "You'll miss it",
-      slackMinutes: 195,
+      transferMin: 33,
+      slackMinutes: 207,
       delayRange: [240, 390],
       sampleData: true,
     });
@@ -94,26 +105,31 @@ describe('POST /api/verdict', () => {
   });
 
   it('unknown train 99999 -> 404', async () => {
-    // "99999" passes Zod validation but is not a key of TRAINS, so the
-    // route responds 404 "Unknown train" before computing any percentiles.
+    // "99999" passes Zod validation but is not the supported demo train, so
+    // the route responds 404 before computing any percentiles.
     const res = await request(app)
       .post('/api/verdict')
       .send({ train: '99999', busTime: '20:00' });
     expect(res.status).toBe(404);
     expect(res.body).toMatchObject({ error: 'Unknown train' });
   });
+
+  it('train 12926 is not part of this trip demo', async () => {
+    const res = await request(app)
+      .post('/api/verdict')
+      .send({ train: '12926', busTime: '20:00' });
+    expect(res.status).toBe(404);
+    expect(res.body).toMatchObject({ error: 'Unknown train' });
+  });
 });
 
 describe('GET /api/trains', () => {
-  it('returns an array of length 2', async () => {
-    // TRAINS has exactly two seeded entries: 22451 and 12926.
+  it('returns only train 22451 for the reference trip', async () => {
     const res = await request(app).get('/api/trains');
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body)).toBe(true);
-    expect(res.body).toHaveLength(2);
-    expect(res.body.map((t: { trainNo: string }) => t.trainNo)).toEqual(
-      expect.arrayContaining(['22451', '12926']),
-    );
+    expect(res.body).toHaveLength(1);
+    expect(res.body.map((t: { trainNo: string }) => t.trainNo)).toEqual(['22451']);
   });
 });
 
@@ -134,8 +150,14 @@ describe('GET /api/trains/:trainNo', () => {
   });
 
   it('99999 -> 404', async () => {
-    // "99999" is not a key of TRAINS, so the route responds 404 "Train not found".
+    // "99999" is not the supported demo train, so the route responds 404.
     const res = await request(app).get('/api/trains/99999');
+    expect(res.status).toBe(404);
+    expect(res.body).toMatchObject({ error: 'Train not found' });
+  });
+
+  it('12926 -> 404 because it is not part of this trip demo', async () => {
+    const res = await request(app).get('/api/trains/12926');
     expect(res.status).toBe(404);
     expect(res.body).toMatchObject({ error: 'Train not found' });
   });

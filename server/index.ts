@@ -3,33 +3,29 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import Train from './models/Train';
+import { calculateDelayRange, calculateVerdict } from './riskEngine';
 import { z } from 'zod';
 
 dotenv.config();
 
-// ── Runtime guard: if no MONGODB_URI, fall back to seeded TRAINS data ──────
-const MONGODB_URI = process.env.MONGODB_URI;
+export { type Verdict } from './riskEngine';
 
-// ── Type: Verdict, exported for downstream consumers ───────────────────────
-export type Verdict = 'Safe' | 'Risky' | "You'll miss it";
+const MONGODB_URI = process.env.MONGODB_URI;
+const DEMO_TRAIN_NO = '22451';
+const isLambdaRuntime =
+  Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME) ||
+  Boolean(process.env.AWS_EXECUTION_ENV?.startsWith('AWS_Lambda_'));
+const useSeededData =
+  !isLambdaRuntime &&
+  !MONGODB_URI &&
+  (process.env.NODE_ENV === 'test' ||
+    (process.env.NODE_ENV !== 'production' && process.env.FOG_MODE_USE_SEEDED_DATA === 'true'));
 
 // ── Zod schema (input validation; TS types erased at runtime) ───────────────
 const VerdictRequest = z.object({
   train: z.string().regex(/^\d{3,8}$/, 'train must be 3-8 digits'),
   busTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'busTime must be HH:MM (24-hour)'),
 });
-
-// ── Helpers (pure math, unchanged) ────────────────────────────────────────
-const toMin = (t: string): number => {
-  const [h, m] = t.split(':').map(Number);
-  return h * 60 + m;
-};
-
-const percentile = (arr: number[], p: number): number => {
-  const sorted = [...arr].sort((a, b) => a - b);
-  const idx = Math.ceil((p / 100) * sorted.length) - 1;
-  return sorted[Math.max(0, idx)];
-};
 
 // ── Helpers: geography → transferMin ─────────────────────────────────────────
 const toRad = (deg: number): number => (deg * Math.PI) / 180;
@@ -49,11 +45,6 @@ const transferMinFor = (info: {
   const distKm = haversineKm(info.arrivalPoint, info.busStand);
   const speedKmh = info.travelMode === 'walk' ? 4 : info.travelMode === 'auto' ? 14 : 20;
   return Math.round((distKm / speedKmh) * 60) + 10;
-};
-
-const fmtTime = (mins: number): string => {
-  const m = ((mins % 1440) + 1440) % 1440;
-  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 };
 
 // ── In-memory fallback: the original TRAINS object (used when no MONGODB_URI) ─
@@ -79,38 +70,50 @@ const TRAINS: Record<string, {
     nextBus: 'HRTC 21:30',
     taxiOption: '≈30 min, ₹500',
   },
-  '12926': {
-    trainNo: '12926',
-    name: 'Paschim Express',
-    scheduledArrival: '12:20',
-    delayHistory: [30, 60, 90, 120, 150, 180, 210, 240, 30, 45, 60],
-    arrivalPoint: { name: 'Chandigarh Junction', lat: 30.7024, lng: 76.8215 },
-    busStand: { name: 'ISBT Sector 43 (HRTC)', lat: 30.7172, lng: 76.7434 },
-    travelMode: 'taxi',
-    nextBus: 'HRTC 21:30',
-    taxiOption: '≈30 min, ₹500',
-  },
 };
 
-// ── MongoDB connection (best-effort; never blocks app startup) ───────────────
-let dbConnected = false;
-if (MONGODB_URI) {
-  mongoose
-    .connect(MONGODB_URI)
-    .then(() => {
-      console.log('📡 Connected to MongoDB Atlas');
-      dbConnected = true;
-    })
-    .catch((err) => {
-      console.error('❌ MongoDB connection error (app continuing without DB):', err);
-      dbConnected = false;
+// ── MongoDB connection: one reusable attempt, shared by concurrent requests ─
+let connectionAttempt: Promise<typeof mongoose> | null = null;
+
+const isDatabaseReady = (): boolean => mongoose.connection.readyState === 1;
+
+const ensureDatabaseReady = async (): Promise<void> => {
+  if (!MONGODB_URI) {
+    throw new Error('MONGODB_URI is not configured');
+  }
+
+  if (isDatabaseReady()) return;
+
+  if (
+    !connectionAttempt ||
+    mongoose.connection.readyState === 0 ||
+    mongoose.connection.readyState === 3
+  ) {
+    connectionAttempt = mongoose.connect(MONGODB_URI).catch((error: unknown) => {
+      connectionAttempt = null;
+      throw error;
     });
-} else {
-  console.log(
-    'ℹ️  MONGODB_URI not set — using seeded TRAINS fallback (tests, local dev)',
-  );
-  dbConnected = false;
-}
+  }
+
+  await connectionAttempt;
+  if (!isDatabaseReady()) {
+    connectionAttempt = null;
+    throw new Error('MongoDB connection did not become ready');
+  }
+};
+
+type DatabaseQueryResult<T> = { ok: true; value: T } | { ok: false };
+
+const runDatabaseQuery = async <T>(query: () => Promise<T>): Promise<DatabaseQueryResult<T>> => {
+  try {
+    await ensureDatabaseReady();
+    return { ok: true, value: await query() };
+  } catch (error) {
+    const errorType = error instanceof Error ? error.name : 'Unknown error';
+    console.error(`Database unavailable (${errorType}); returning HTTP 503.`);
+    return { ok: false };
+  }
+};
 
 // ── App ──────────────────────────────────────────────────────────────────────
 const app = express();
@@ -119,11 +122,8 @@ app.use(express.json());
 
 // ── Route: list all trains ──────────────────────────────────────────────────
 app.get('/api/trains', async (_req: Request, res: Response) => {
-  if (dbConnected) {
-    const trains = await Train.find({}).select('trainNo name scheduledArrival').lean();
-    res.json(trains);
-  } else {
-    res.json(
+  if (useSeededData) {
+    return res.json(
       Object.values(TRAINS).map(({ trainNo, name, scheduledArrival }) => ({
         trainNo,
         name,
@@ -131,23 +131,36 @@ app.get('/api/trains', async (_req: Request, res: Response) => {
       })),
     );
   }
+
+  const result = await runDatabaseQuery(async () =>
+    Train.find({ trainNo: DEMO_TRAIN_NO }).select('trainNo name scheduledArrival').lean(),
+  );
+  if (!result.ok) return res.status(503).json({ error: 'Database unavailable' });
+  return res.json(result.value);
 });
 
 // ── Route: train details + delayStats ───────────────────────────────────────
 app.get('/api/trains/:trainNo', async (req: Request<{ trainNo: string }>, res: Response) => {
+  if (req.params.trainNo !== DEMO_TRAIN_NO) {
+    return res.status(404).json({ error: 'Train not found' });
+  }
+
   let info: any;
-  if (dbConnected) {
-    info = await Train.findOne({ trainNo: req.params.trainNo }).lean();
-  } else {
+  if (useSeededData) {
     info = TRAINS[req.params.trainNo];
+  } else {
+    const result = await runDatabaseQuery(() =>
+      Train.findOne({ trainNo: req.params.trainNo }).lean(),
+    );
+    if (!result.ok) return res.status(503).json({ error: 'Database unavailable' });
+    info = result.value;
   }
   if (!info) return res.status(404).json({ error: 'Train not found' });
-  const p50 = percentile(info.delayHistory, 50);
-  const p90 = percentile(info.delayHistory, 90);
+  const [p50, p90] = calculateDelayRange(info.delayHistory);
   res.json({
     ...info,
     delayStats: { p50, p90, count: info.delayHistory.length },
-    sampleData: !dbConnected,
+    sampleData: useSeededData,
   });
 });
 
@@ -158,35 +171,38 @@ app.post('/api/verdict', async (req: Request, res: Response) => {
     return res.status(400).json({ error: parsed.error.issues[0].message });
   }
   const { train, busTime } = parsed.data;
+  if (train !== DEMO_TRAIN_NO) {
+    return res.status(404).json({ error: 'Unknown train' });
+  }
 
   let info: any;
-  if (dbConnected) {
-    info = await Train.findOne({ trainNo: train });
-  } else {
+  if (useSeededData) {
     info = TRAINS[train];
+  } else {
+    const result = await runDatabaseQuery(() => Train.findOne({ trainNo: train }));
+    if (!result.ok) return res.status(503).json({ error: 'Database unavailable' });
+    info = result.value;
   }
   if (!info) return res.status(404).json({ error: 'Unknown train' });
 
-  const p50 = percentile(info.delayHistory, 50);
-  const p90 = percentile(info.delayHistory, 90);
   const transferMin = transferMinFor(info);
-  const slack = toMin(busTime) - toMin(info.scheduledArrival) - transferMin;
-
-  const verdict: Verdict =
-    slack >= p90 ? 'Safe' : slack >= p50 ? 'Risky' : "You'll miss it";
-
-  const arrivalWithDelayMin = toMin(info.scheduledArrival) + p90;
+  const calculation = calculateVerdict({
+    scheduledArrival: info.scheduledArrival,
+    busTime,
+    delayHistory: info.delayHistory,
+    transferMin,
+  });
 
   res.json({
-    verdict,
-    delayRange: [p50, p90],
+    verdict: calculation.verdict,
+    delayRange: calculation.delayRange,
     transferMin,
-    arrivalWithDelay: `≈ ${fmtTime(arrivalWithDelayMin)}`,
-    timeAvailable: toMin(busTime) - arrivalWithDelayMin,
+    arrivalWithDelay: calculation.arrivalWithDelay,
+    timeAvailable: calculation.timeAvailable,
     nextBus: info.nextBus,
     taxiOption: info.taxiOption,
-    slackMinutes: slack,
-    sampleData: !dbConnected,
+    slackMinutes: calculation.slackMinutes,
+    sampleData: useSeededData,
   });
 });
 
