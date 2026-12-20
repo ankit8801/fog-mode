@@ -1,0 +1,13 @@
+version = 0.1
+
+[default]
+  region = "ap-south-1"
+
+[default.build.parameters]
+
+[default.deploy.parameters]
+  stack_name = "fog-mode"
+  capabilities = ["CAPABILITY_IAM"]
+  # No `parameter_overrides` for MONGODB_URI here: it stays in SSM and is
+  # resolved by the template via {{resolve:ssm-secure:...}}. samconfig.toml must
+  # never contain the URI or the parameter value.

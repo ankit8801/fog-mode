@@ -1,0 +1,105 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fog Mode — Express API on AWS Lambda + API Gateway HTTP API (ap-south-1)
+
+# Deployment prerequisites (do not create here; documented for the deployer):
+# 1. An SSM SecureString parameter named /fog-mode/mongodb-uri in ap-south-1
+#    holding the MongoDB (Atlas) connection URI. The template resolves it at
+#    deploy time via the CloudFormation dynamic reference
+#    ssm-secure:/fog-mode/mongodb-uri (MongodbUri parameter) and never stores
+#    the URI in source control, the frontend, or samconfig.toml.
+# 2. Atlas network access must allow traffic from the Lambda (ap-south-1).
+#    No VPC/NAT Gateway is configured here; the Lambda runs on public subnets
+#    and reaches Atlas over the public internet via its IP allowlist.
+# Stack: fog-mode (ap-south-1, see samconfig.toml).
+
+Parameters:
+  # CloudFormation dynamic reference: the "ssm-secure:" default is resolved at
+  # deploy time by CloudFormation itself (no SAM transform involved). The
+  # deployer's credentials must have ssm:GetParameter on the SecureString.
+  MongodbUri:
+    Type: String
+    Default: "ssm-secure:/fog-mode/mongodb-uri"
+    Description: >
+      SSM SecureString dynamic reference for the MongoDB connection URI.
+      Keep the "ssm-secure:" prefix; do not pass the plaintext URI here.
+  MongodbUriParameterName:
+    Type: String
+    Default: /fog-mode/mongodb-uri
+    Description: >
+      Name of the SSM SecureString parameter holding the MongoDB connection URI.
+      Used only to scope the Lambda's ssm:GetParameter IAM policy.
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Handler: lambda.handler
+    CodeUri: .
+    MemorySize: 512
+    Timeout: 30
+    Environment:
+      Variables:
+        NODE_ENV: production
+
+Resources:
+  FogModeHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: fog-mode-api
+      Description: Fog Mode train-verdict API
+      CorsConfiguration:
+        # Note: the wildcard must be a bare `*` scalar. The earlier spelling
+        # `["'*'"]` is a double-quoted YAML string whose value is the 3
+        # characters ' * ' (with literal single quotes), which API Gateway
+        # rejects with "allow-origin '*' can not have wildcards".
+        AllowOrigins: ['*']
+        AllowMethods: ['*']
+        AllowHeaders: ['*']
+
+  FogModeFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      # esbuild build method: SAM selects the npm-esbuild workflow from this
+      # key. The bundle entry point is derived from the handler property
+      # (lambda.handler -> lambda.ts); only modules reachable from it are
+      # bundled, so tests and config files are excluded automatically.
+      # Runtime dependencies are inlined into the bundle (not externalized).
+      BuildMethod: esbuild
+      BuildProperties:
+        # No package-lock.json in this repo (dependency management uses bun +
+        # bun.lock); use `npm install` instead of `npm ci` when SAM prepares
+        # the build.
+        UseNpmCi: false
+        # CommonJS output for the Lambda runtime, targeting Node 20.
+        Target: node20
+        # Keep the bundle readable for debugging; no source maps.
+        Minify: false
+    Properties:
+      FunctionName: fog-mode-api
+      Description: Wraps the existing Express app (server/index.ts) for API Gateway
+      Architectures:
+        - x86_64
+      Environment:
+        Variables:
+          # Dynamic reference: CloudFormation resolves ssm-secure:/fog-mode/
+          # mongodb-uri at deploy time and injects the value into the function.
+          MONGODB_URI: !Ref MongodbUri
+          NODE_ENV: production
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${MongodbUriParameterName}'
+      Events:
+        ApiProxy:
+          Type: HttpApi
+          ApiId: !Ref FogModeHttpApi
+          Path: /api/{proxy+}
+          Method: ANY
+
+Outputs:
+  HttpApiUrl:
+    Description: API Gateway HTTP API endpoint URL
+    Value: !Sub 'https://${FogModeHttpApi}.execute-api.${AWS::Region}.amazonaws.com'
