@@ -1,0 +1,131 @@
+# Fog Mode
+
+Fog Mode is a MERN-stack demo for assessing whether a winter train delay could put a connecting bus at risk. It is centered on one reference journey: train 22451 from Bandra Terminus to Chandigarh, followed by a bus from Chandigarh to Manali.
+
+## Project Background
+
+Fog Mode started as an idea I explored for a WeMakeDevs hackathon, based on a real train-to-bus connection problem. I’m also using it for the Frigga Cloud Labs Software Developer Intern assessment.
+
+That assessment asks for a working MERN application, so I focused on the React interface, Express API, MongoDB integration, validation, and testing. AWS was a future deployment direction, not a requirement for this submission. AWS Amplify, Lambda/API Gateway, EventBridge, and SNS are not implemented or deployed.
+
+> **Estimate, not a live forecast:** verdicts use historical delay samples and a heuristic. They are not live or specific to this travel date.
+
+## Problem and Demo Workflow
+
+The reference trip departs Bandra Terminus on **January 25, 2027 at 12:00 PM**. Train 22451 is scheduled to arrive at Chandigarh on **January 26 at 2:15 PM**. The traveler wants to catch a **3:00 PM Manali bus**.
+
+1. Review the fixed trip context: train 22451 departs Bandra Terminus on January 25 at 12:00 PM and is scheduled to arrive in Chandigarh on January 26 at 2:15 PM.
+2. Enter the planned Manali bus departure time.
+3. Review the verdict and historical delay range. If the 3:00 PM connection is risky, consider the configured **HRTC 9:30 PM** service as a fallback.
+
+With the current seeded sample data, the 3:00 PM connection returns **“You'll miss it.”** The HRTC time is configured sample data, not a live timetable. The trip dates are fixed itinerary context: the client sends only `train` and `busTime` to the API, and those dates do not change the prediction.
+
+## Features
+
+- Review the fixed train itinerary and enter a Manali bus departure time.
+- Display a Safe, Risky, or You'll miss it verdict.
+- Show the historical p50–p90 delay range and geography-based transfer estimate.
+- Show scheduled arrival, the station-to-bus-stand transfer, and configured fallback bus and taxi information.
+- Validate API inputs with Zod and return errors for invalid requests, unknown trains, or unavailable database access.
+- Use seeded data for tests and explicitly opted-in local development without `MONGODB_URI`.
+
+## Technologies
+
+**Implemented:** React, Vite, TypeScript, Axios, Express, Node.js, Zod, Mongoose, MongoDB, Jest, ts-jest, Supertest, Bun, and oxlint.
+
+**Planned, not implemented/deployed in this repository:** AWS Amplify hosting, AWS Lambda with API Gateway, EventBridge scheduled checks, and SNS notifications. The current demo runs locally; these AWS services should not be presented as working features.
+
+## Architecture
+
+```text
+Browser (React + Vite)
+    │ Axios: { train, busTime }
+    ▼
+Express API (Node.js + TypeScript)
+    │ Mongoose when MONGODB_URI is configured
+    ▼
+MongoDB
+
+Tests / explicitly opted-in local mode without MONGODB_URI
+    └── seeded in-memory train data
+```
+
+The API exposes:
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/trains` | List trains |
+| `POST` | `/api/verdict` | Calculate a verdict from train and bus time |
+| `GET` | `/api/trains/:trainNo` | Return train details and delay statistics |
+
+The date is client-side trip context and is not part of the API request contract.
+
+## Setup and Run Locally
+
+Install [Bun](https://bun.sh/) first. The client and server have separate package manifests and lockfiles, so install each independently.
+
+### Start the API
+
+In PowerShell, from the repository root:
+
+```powershell
+Set-Location server
+bun install
+$env:FOG_MODE_USE_SEEDED_DATA = "true"
+bun run dev
+```
+
+Seeded local mode requires `MONGODB_URI` to be absent. If a MongoDB URI is configured, the API uses MongoDB instead of sample data. To use MongoDB, set `MONGODB_URI` in your local server environment; keep credentials private and never commit them.
+
+The API listens on port `5000` by default.
+
+### Start the frontend
+
+Open a second terminal at the repository root:
+
+```powershell
+Set-Location client
+bun install
+bun run dev
+```
+
+The Vite client uses `http://localhost:5000` as its default API URL. Set `VITE_API_URL` if the API is hosted at a different address.
+
+## Tests and Checks
+
+From `server/`:
+
+```powershell
+bun run test
+bun run lint
+bun run typecheck
+```
+
+From `client/`:
+
+```powershell
+bun run lint
+bun run build
+```
+
+## Known Limitations
+
+- Delay history is sample/historical data; there is no live train-status or bus-schedule feed.
+- Verdicts use p50–p90 percentiles and a transfer-time heuristic, not a trained model.
+- The fixed trip dates are not sent to the API and do not make the prediction date-specific.
+- The demo is limited to train 22451 and this reference trip. The HRTC 9:30 PM fallback and taxi details are static configured values, not verified live availability.
+- AWS hosting, API deployment, scheduled checks, and notifications are planned only.
+
+## Screenshots or Demo
+
+No screenshot or public demo URL is currently included in this repository. Before submission, add a genuine screenshot of the running application or provide a real, accessible demo URL. Do not claim a deployment or include a fabricated screenshot.
+
+## Code0 Development Activities
+
+The following activities are summarized from [`CODE0_LOG.md`](./CODE0_LOG.md). Independent checks and outcomes are included so the AI-assisted work is distinguishable from verification.
+
+1. **API tests:** Code0 helped create Supertest coverage for verdict boundaries and train endpoints. I independently hand-calculated the expected percentiles and slack values and compared the results with API checks. After transfer time changed from a fixed value to geography-based calculation, I updated the stale test expectations to match the current 33-minute transfer; the server suite passed.
+2. **MongoDB integration:** Code0 helped connect the Express routes to Mongoose. I independently checked the live API result, caught a query using the wrong field, corrected it to `trainNo`, and rechecked the response against Atlas. The current source queries train records by `trainNo`; database use still depends on a valid private MongoDB configuration.
+3. **Client and transfer estimate:** Code0 assisted with the React result UI and the Haversine-based transfer calculation. I independently checked the station-to-bus-stand distance and calculated the 33-minute taxi estimate using the configured speed and buffer, then verified verdict states and fallback display in the browser as recorded in the log.
+4. **Database reliability and risk calculation:** Code0 helped restrict the demo to train 22451, make unavailable database access return an explicit error instead of silently using sample data, and extract the verdict math into a pure typed function. I independently ran the server tests (3 suites, 20 tests), lint, and typecheck. The tests mock Mongoose and cover connection retry/readiness and local/Lambda fallback behavior; they do not connect to Atlas.
+5. **Client polish and responsiveness:** Code0 helped make the result animation replay on repeated submissions, standardize Motion imports and remove unused dependencies, and improve the responsive layout. I independently verified the repeated animation in the browser, checked 320, 375, 768, and 1440 pixel widths for horizontal overflow and readable results, and ran client lint and build. Both passed with existing warnings noted in the log.

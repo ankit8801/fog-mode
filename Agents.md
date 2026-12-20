@@ -1,27 +1,40 @@
 # Fog Mode — AI Agent Context
 
 ## Problem Statement
-Winter fog delays North India trains. A traveler enters their train number, travel date, and connecting bus departure time. The app returns a verdict (Safe / Risky / You'll miss it) with a delay range, confidence note, and alternative options — before they leave home.
+Fog Mode helps a traveler assess whether a winter train delay could jeopardize a connecting bus. It returns a heuristic verdict (Safe / Risky / You'll miss it), a historical delay range, and configured alternatives. The estimate is based on historical delay samples; it is not live and is not specific to the selected travel date.
 
-## Target User
-Myself — traveling Mumbai to Manali on **Jan 25, 12:00 PM** (train 22451), reaching Chandigarh **Jan 26, 14:15**. Connecting bus at 15:00 (tight) or HRTC evening bus (fallback).
+## Target User and Demo Workflow
+The reference trip is train **22451** from **Bandra Terminus to Chandigarh**, departing **Jan 25, 2027 at 12:00 PM** and scheduled to arrive **Jan 26 at 14:15**. The traveler wants to continue by bus from Chandigarh to Manali:
 
-## Tech Stack (AWS + MERN)
-- **Frontend:** React + Vite (TypeScript), hosted on AWS Amplify
-- **Backend:** Express.js on AWS Lambda (via API Gateway)
-- **Database:** MongoDB Atlas (train delay history, bus schedules)
-- **Scheduled Jobs:** EventBridge → Lambda (re-check delays periodically)
-- **Alerts:** SNS (email/SMS when risk level changes)
+1. Review the fixed train 22451 itinerary and enter the planned **Jan 26, 15:00** Manali bus departure time.
+2. Review the verdict, historical delay range, scheduled arrival, and station-to-bus transfer estimate.
+3. If the connection is risky, consider the configured evening HRTC service (**21:30**) as a fallback. This is static sample/configured data, not a live timetable.
+
+The trip dates are fixed itinerary context only. The client sends only `train` and `busTime` to the API; those dates do not affect the verdict. The current seeded demo data returns “You'll miss it” for the 15:00 connection.
+
+## Implemented Stack and Planned AWS Services
+### Implemented in this repository
+- **Frontend:** React + Vite + TypeScript single-screen client in `client/`.
+- **API:** Express + TypeScript in `server/`, with Zod request validation.
+- **Database integration:** Mongoose models and MongoDB connection support. Seeded data is available for tests or explicitly opted-in local development without `MONGODB_URI`.
+- **Prediction:** Historical delay percentiles and a geography-based transfer-time heuristic; no live train or bus feed.
+
+### Planned, not implemented here
+- AWS Amplify hosting
+- AWS Lambda + API Gateway deployment
+- EventBridge scheduled delay checks
+- SNS email/SMS alerts
+
+These AWS services are plans only; do not describe them as deployed or implemented features.
 
 ## Folder Structure
 fog-mode/
-|── AGENTS.md           # This file — AI context
-|── client/             # React app (Vite)
-|── server/             # Express API (deployed to Lambda)
-|── shared/             # Types, constants, Zod schemas
-|── infra/              # SAM/Serverless templates (optional)
-|__ .github/            # Workflows (optional)
-
+|── AGENTS.md
+|── CODE0_LOG.md
+|── README.md
+|── client/             # React + Vite frontend
+|── server/             # Express API, Mongoose model, seed data, tests
+|── .gitignore
 
 
 ## Tooling
@@ -39,20 +52,31 @@ fog-mode/
 5. Secrets in .env only — never in prompts, never in git
 6. Small commits: one logical change, clear message
 
-## Data Model (Shared)
+## Data Model (Reference Contract)
 ```typescript
-// shared/types.ts
+// Reference shape; no shared/types.ts file exists yet.
+export interface IPoint {
+  name: string;
+  lat: number;
+  lng: number;
+}
+
 export interface Train {
   trainNo: string;          // '22451'
   name: string;             // 'Mumbai-Chandigarh SF'
   scheduledArrival: string; // 'HH:MM', e.g. '14:15'
   delayHistory: number[];   // historical delays in minutes
+  arrivalPoint: IPoint;     // e.g. 'Chandigarh Junction'
+  busStand: IPoint;         // e.g. 'ISBT Sector 43 (HRTC)'
+  travelMode: 'walk' | 'auto' | 'taxi';
+  nextBus: string;          // e.g. 'HRTC 21:30'
+  taxiOption: string;       // e.g. '≈30 min, ₹500'
 }
 
 export interface VerdictRequest {
-  train: string;            // required
+  train: string;            // required (3-8 digits)
   busTime: string;          // 'HH:MM' 24-hour, required
-  transferMin?: number;     // optional, default 45
+  // transferMin is no longer accepted; computed from geography
 }
 
 export type Verdict = 'Safe' | 'Risky' | "You'll miss it";
@@ -60,13 +84,17 @@ export type Verdict = 'Safe' | 'Risky' | "You'll miss it";
 export interface VerdictResponse {
   verdict: Verdict;
   delayRange: [number, number]; // [p50, p90] in minutes
-  slackMinutes: number;
-  sampleData: boolean;         // true while using seeded data
-  alternatives?: string[];
+  transferMin: number;          // computed from coords + mode
+  arrivalWithDelay: string;     // "≈ HH:MM" = scheduled + p90
+  timeAvailable: number;        // busTime - arrivalWithDelay (negative = late)
+  nextBus: string;              // fallback bus
+  taxiOption: string;           // fallback taxi
+  slackMinutes: number;         // kept for backward compat
+  sampleData: boolean;          // true while using seeded data
 }
 ```
 
-Note: until the client exists, these types live in `server/index.ts`. They move to `shared/types.ts` when the React app is created, so both sides use one contract.
+The API request contract is implemented in `server/index.ts`; the client keeps its response shape in `client/src/components/VerdictCard.tsx`. There is currently no `shared/` package.
 
 ## Verdict Logic (Core Algorithm)
 
@@ -86,7 +114,9 @@ otherwise => "You'll miss it"
 | GET    | /api/trains/:trainNo | Train details + delayStats (p50, p90, count) |
 
 ## Known Constraints
-- Delay history is **seeded sample data** (public APIs limited)
-- Prediction is **heuristic (p50–p90)**, not ML
-- SNS alerts require verified emails in AWS sandbox
-- Demo covers **2 trains only**: 22451 (Mumbai→Chandigarh) and 12926 (return)
+- Delay history is sample/historical data; there is no live train-status feed.
+- The p50–p90 prediction is a heuristic, not ML, and is not date-specific.
+- The selected trip date is not sent to the API and does not change the estimate.
+- Train and fallback bus details are limited to the configured demo data; the HRTC 21:30 value is not a live schedule.
+- The current demo is limited to train **22451** for the Jan 25–26, 2027 Bandra Terminus–Chandigarh–Manali trip.
+- AWS hosting, Lambda/API Gateway, EventBridge jobs, and SNS alerts are planned only.

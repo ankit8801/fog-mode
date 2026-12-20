@@ -106,3 +106,113 @@ Ran all test suites.]
   rotated it in Atlas Database Access before seeding .env.
 
 **Result:** API genuinely reads from MongoDB Atlas; the one bug tests could not see was found and fixed by live    verification.
+
+
+
+
+
+## Entry 3: React Client + Verdict UI Polish + Distance-Computed Transfer
+
+**Task:** Build the React client for the train-to-bus connection checker, connect it to the verdict API, and display the result with proper loading, error and empty states. Later, improve the verdict UI and remove the manual transfer-time field by calculating transfer time using the actual distance between the train station and bus stand.
+
+**Initial React client (no AI):**
+  - Replaced the default Vite counter template with a single-screen React app.
+  - Added Axios to the client dependencies (it was missing after scaffolding).
+  - Built the train number, bus departure time and transfer-time form.
+  - Added loading, error and empty states.
+  - Used the `Train` and `VerdictResponse` types from `AGENTS.md` to guide the component structure and state handling.
+  - Connected everything to the MongoDB-backed Express API.
+
+**Verified (initial client):** Ran the client in the browser against the live API (port 5000). Confirmed all three verdict states:
+  - 22451 / 15:00 / 45 → "You'll miss it"
+  - 22451 / 20:00 / 45 → "Risky"
+  - 22451 / 22:00 / 45 → "Safe"
+  - Also tested an invalid bus time (`25:00`) and confirmed the API returned a 400 error which was displayed without crashing the UI.
+
+**What I set up by hand (no AI) for the UI update:**
+  - Set up shadcn (Base UI / Nova preset).
+  - Added the React Bits registry to `components.json` and installed BlurText + DarkVeil as actual source files.
+  - Installed `framer-motion`, `lucide-react`, `@fontsource-variable/inter` and `sonner`.
+  - Initially installed Recharts too, but removed it later when I dropped the raw statistics bar.
+  - Wired Tailwind v4 + the `@/*` path alias.
+  - Looked up the real coordinates of Chandigarh Junction (30.7024, 76.8215) and ISBT Sector 43 (30.7172, 76.7434) for the distance calculation.
+
+**Prompts given to Code0:**
+  1. "Polish App.tsx with the installed React Bits + framer-motion, UI-only, don't touch the axios call / verdict state; list the lines first, wait for go, then build."
+  2. "Extend the train model + verdict endpoint so transferMin is computed via Haversine (no map API); return arrivalWithDelay / timeAvailable / nextBus / taxiOption; still validate trainNo + busTime; flag any test that breaks, don't edit it."
+
+**What Code0 did:**
+  - Reworked `App.tsx` with BlurText for the verdict word, DarkVeil for the fog background and Framer Motion for the spring-animated result card.
+  - Added a static four-car train SVG, verdict-specific icons, tinted borders and subtle glow.
+  - Removed the raw p50/p90 statistics and replaced them with a plain-English result sentence.
+  - Added a details section for arrival time and available connection time.
+  - Added conditional bus/taxi alternatives for Risky and Miss verdicts.
+  - Added Inter font and Sonner toast notifications.
+  - On the backend, added `haversineKm` + `transferMinFor` to calculate transfer time from geographical distance.
+  - Extended the Mongoose model, seed and in-memory fallback with `arrivalPoint`, `busStand`, `travelMode`, `nextBus` and `taxiOption`.
+  - Changed the verdict endpoint to use the computed transfer time instead of the value sent by the frontend.
+  - Added `arrivalWithDelay`, `timeAvailable`, `nextBus` and `taxiOption` to the response.
+
+**What I independently verified (my own calculations / terminal / browser, not Code0's word):**
+  - Chandigarh Junction → ISBT Sector 43 is approximately **7.65 km**.
+  - Checked the transfer calculation by hand using taxi speed of 20 km/h + 10 min buffer:
+    - Travel time ≈ 23 min.
+    - Buffer = 10 min.
+    - Final transfer time = **33 min**, instead of the old assumed 45 min.
+  - Used `curl` with train 12926 + 20:00 bus departure. Live Atlas response returned:
+    - `transferMin`: 33
+    - `arrivalWithDelay`: ≈ 15:50
+    - `timeAvailable`: 250
+    - `sampleData`: false (live database, not fallback).
+  - The new calculation flipped 12926 + 20:00 from Miss (old −45) to Safe (new −33). Checked that this was the expected result of the new transfer calculation, not a verdict logic bug.
+  - Checked the browser after a hard refresh because the tab was showing the stale build.
+  - Confirmed the transfer-time input was gone and the new details block was showing correctly.
+  - Tested 12926 + 13:00 → "You'll miss it". The alternatives block also appeared:
+    - HRTC bus at 21:30.
+    - Taxi: ≈ 30 min / ₹500.
+  - Verified all three verdict states and the alternatives case in the browser.
+  - First `bun run build` failed because of an invalid icon name. I traced it to the `Fog` import; Lucide React v1.94 exports `CloudFog`, not `Fog`. Swapped it and the build passed.
+
+**Fixed / decisions I made:**
+  - Completely removed the transfer-time input instead of trying to patch its number-handling issue (the screenshot showed `09999999999999999` going into the calculation). Since transfer time is now computed on the server, the input bug is no longer possible.
+  - Kept the details block slate-300 instead of verdict-coloured so the information stays readable. Verdict colours are only used on the main word and card frame.
+  - Updated the 4 Jest assertions that hardcoded the old −45 slack to the new −33 values because the transfer model changed, not the verdict logic.
+
+**Result:** Initial React client built independently and connected to the live API. Later UI update made the verdict easier to understand and improved the overall look. Transfer time is now calculated from actual geographical distance instead of asking the user to enter it manually. The response also includes estimated arrival time, available connection time and fallback bus/taxi options. Build clean, all three verdict states + alternatives case verified in the browser.
+
+
+## Entry 4: Single-Train Demo, Database Failure Handling, and Risk Engine
+
+**Task:** Keep the demo focused on train 22451, make database availability explicit, and extract the verdict math into a pure typed function with focused tests.
+
+**What Code0 helped with:**
+  - Removed train 12926 from the in-memory data and database seed, keeping the demo centered on the reference trip.
+  - Updated database handling to reuse an in-flight connection, wait for readiness before queries, clear rejected connection attempts for retry, and return HTTP 503 rather than silently using seeded data when MongoDB is unavailable. Seeded data remains available to tests and explicitly opted-in local development without `MONGODB_URI`; the Lambda runtime does not use it.
+  - Extracted the verdict and percentile calculations into `server/riskEngine.ts`, keeping database access, validation, train lookup, and transfer calculation in the Express server.
+  - Added tests for Safe, Risky, and You'll miss it outcomes, existing nearest-rank percentile behavior, database retry/readiness, and the seeded-data restrictions.
+
+**What I independently verified:**
+  - Ran `node .\\node_modules\\jest\\bin\\jest.js --verbose` from `server/`: **3 suites and 20 tests passed**.
+  - Ran `bun run lint` and `bun run typecheck` from `server/`: both passed.
+  - Confirmed the database tests mock Mongoose and cover HTTP 503, retry after a failed connection, sharing a pending connection, no seeded fallback in Lambda, and explicit local opt-in. These checks do not connect to Atlas.
+
+**Result:** The risk calculation is independently testable, the demo supports only train 22451, and database failure is surfaced instead of masking it with sample data. No AWS resources were created or deployed.
+
+
+## Entry 5: Client Motion, Responsive Layout, and Submission Documentation
+
+**Task:** Make successful verdict submissions replay the result animation, remove unused client dependencies, improve narrow-screen readability, and keep the assessment documentation accurate.
+
+**What Code0 helped with:**
+  - Changed the result-card key to track successful submissions so repeated identical verdicts replay the entrance animation.
+  - Standardized animation imports on `motion/react`; removed the direct `framer-motion` dependency and unused `recharts` dependency while retaining `motion`, which is used by `BlurText`.
+  - Made the client layout fluid, reduced mobile spacing, allowed connection details to wrap, stacked fallback cards on narrow screens, and prevented the hero content from being clipped when it wraps.
+  - Updated the README with the project background and clarified that AWS Amplify, Lambda/API Gateway, EventBridge, and SNS are future plans, not implemented or deployed features.
+
+**What I independently verified:**
+  - Ran client `bun run lint` and `bun run build`: both passed. Lint reported existing warnings; the build reported the existing Vite `__dirname` warning.
+  - Repeated a successful submission with the same verdict in the browser and confirmed the card animation replayed.
+  - Checked 320, 375, 768, and 1440 pixel browser widths: no horizontal overflow; connection details remained readable and fallback cards stacked on narrow screens.
+  - Confirmed the README still states that no screenshot or public demo URL is included, rather than implying one exists.
+
+**Result:** The same-verdict interaction works repeatedly, the client remains usable on mobile and desktop, and the submission documentation describes implemented functionality and AWS plans honestly.
